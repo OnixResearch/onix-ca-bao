@@ -20,3 +20,7 @@ serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 nix.workspace = true
+
+[[test]]
+name = "sandboxed_parquet_e2e"
+harness = false

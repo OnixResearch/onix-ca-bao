@@ -6,6 +6,7 @@ Canonical shared Rust workspace for the `ca-bao.16k.v1` content-addressed Merkle
 
 - **`onix-ca-bao-core`** (`#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, WASM-safe):
   - `merkle`: 16 KiB `ca-bao.16k.v1` leaf/parent/root hashing, promote-unpaired binary Merkle reduction, and `O(log N)` inclusion proof generation and verification.
+  - `bao_range`: overflow-checked byte-range -> 16 KiB chunk-index planner (`ByteRange`, `ChunkSpan`, `plan_chunk_range`, `plan_chunk_ranges`), Polars-free `ParquetFooterWindow` geometry, and verified chunk-slice assembly (`assemble_verified_range_from_leaf_hexes`, `assemble_verified_range_with_proofs`, `verify_and_extract_parquet_footer_envelope`).
   - `bitset`: bounded `BaoChunkBitset` (`MAX_BAO_BITSET_CHUNKS = 16_777_216`) with `O(1)` fail-closed validation against `u64::MAX` and non-canonical padding.
   - `retention`: orthogonal `RetentionPolicy` join-semilattice (`indefinite` pins + time-bounded holds) and `WireRetentionPolicy` legacy migration.
   - `envelope`: sealed `EnvelopeSalt`, `ZeroizingSubkey`, keyed BLAKE3 length-prefixed subkey derivation, length-prefixed AAD construction, and 96-bit / 192-bit nonce derivation.
@@ -15,8 +16,10 @@ Canonical shared Rust workspace for the `ca-bao.16k.v1` content-addressed Merkle
   - `clock`: sealed `AuthoritativeUtcClock` host wall-clock witness bounded by `MAX_SANE_UNIX_EPOCH_SECS`.
   - `csprng`: OS CSPRNG `EnvelopeSalt` generation via `getrandom`.
   - `path`: clean absolute path, plain filename, and ancestor non-symlink verification helpers.
-  - `private_dir` (`cfg(unix)`): hardened `0700` `PrivateCaDir` with `setgid`-safe atomic staging, CSPRNG `0600` atomic/create-new writes, bounded `0600` reads, and `PrivateLockGuard`.
+  - `private_dir` (`cfg(unix)`): hardened `0700` `PrivateCaDir` with `setgid`-safe atomic staging, CSPRNG `0600` atomic/create-new writes, bounded `0600` reads/slices, TOCTOU-checked directory listing, and `PrivateLockGuard`.
   - `crash_vfs`: deterministic syscall-level `FaultInjectingFs` crash-point model checker (`verify_crash_points`) and `CrashCheckedCaPool` reference model.
+  - `chunk_pool`: deduplicated 16 KiB `ca-bao.16k.v1` chunk pool (`BaoChunkPool`, `ChunkPoolEngine`), sealed append-only `.baopack` archives, Ciphertext-Bao envelope persistence (`CiphertextBaoEnvelope`), and monotonic compliance-retention pin + fail-closed GC (`CompliancePin`, `WireRetentionPolicy`, `gc_unpinned_chunks`).
+  - `sandboxed_parquet`: bounded length-prefixed Parquet sandbox IPC framing (`write_request_frame`, `read_request_frame`, `write_response_frame`, `read_response_frame`), wire DTOs (`ParquetFooterSummary`, `SandboxedParquetLimits`, `SandboxRequestMode`, `SandboxSelfTestMode`, `SandboxRequestHeader`, `SandboxWorkerErrorKind`, `SandboxResponse`), and hardened OS-isolated subprocess runner (`SandboxedParquetRunner` with `RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_NOFILE`, `RLIMIT_CORE=0`, `env_clear()`, bounded pipes, wall-clock timeout, and child reaping).
 - **`fuzz/`**: standalone `cargo-fuzz` (`libfuzzer-sys`) coverage-guided fuzz targets (`fuzz_merkle_proof`, `fuzz_chunk_bitset`, `fuzz_bounded_serde`, `fuzz_ca_uri_retention`) runnable via `./scripts/run-fuzz.sh`.
 
 ## Verification

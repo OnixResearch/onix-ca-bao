@@ -136,6 +136,34 @@ pub enum BaoCoreError {
         /// Maximum permitted length or byte size.
         max: usize,
     },
+    /// Requested byte range lies outside `0..total_bytes`.
+    RangeOutOfBounds {
+        /// Starting byte offset.
+        offset: u64,
+        /// Requested byte length.
+        len: u64,
+        /// Total blob byte length.
+        total_bytes: u64,
+    },
+    /// Checked integer arithmetic overflowed during range or offset calculation.
+    ArithmeticOverflow {
+        /// Static description of the overflowing calculation.
+        context: &'static str,
+    },
+    /// Parquet container header, trailer, or footer window failed structural validation.
+    InvalidParquetFooter {
+        /// Static diagnostic reason for rejection.
+        reason: &'static str,
+    },
+    /// A verified chunk's recomputed `ca-bao.16k.v1` leaf digest disagreed with the manifest.
+    ChunkLeafMismatch {
+        /// Zero-based chunk index.
+        chunk_index: u64,
+        /// Expected canonical 64-character lowercase hex leaf digest.
+        expected: String,
+        /// Recomputed canonical 64-character lowercase hex leaf digest.
+        actual: String,
+    },
 }
 
 impl fmt::Display for BaoCoreError {
@@ -238,6 +266,28 @@ impl fmt::Display for BaoCoreError {
             Self::BoundedCapacityExceeded { kind, max } => {
                 write!(f, "{kind} exceeds maximum capacity of {max}")
             }
+            Self::RangeOutOfBounds {
+                offset,
+                len,
+                total_bytes,
+            } => write!(
+                f,
+                "byte range offset={offset} len={len} out of bounds for total_bytes={total_bytes}"
+            ),
+            Self::ArithmeticOverflow { context } => {
+                write!(f, "arithmetic overflow in {context}")
+            }
+            Self::InvalidParquetFooter { reason } => {
+                write!(f, "invalid Parquet footer: {reason}")
+            }
+            Self::ChunkLeafMismatch {
+                chunk_index,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "chunk {chunk_index} leaf digest mismatch: expected {expected}, got {actual}"
+            ),
         }
     }
 }

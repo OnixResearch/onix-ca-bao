@@ -33,6 +33,32 @@ pub trait CrashFs {
     /// Read committed file `rel_path`, returning `NotFound` if absent.
     fn read_file(&self, rel_path: &str) -> Result<Vec<u8>, BaoFsError>;
 
+    /// Read exact byte slice `[offset, offset + len)` from committed file `rel_path`.
+    ///
+    /// Defaults to reading the full file and slicing; disk-backed implementations override this
+    /// with `O(1)` seek + bounded read.
+    fn read_file_range(
+        &self,
+        rel_path: &str,
+        offset: u64,
+        len: usize,
+    ) -> Result<Vec<u8>, BaoFsError> {
+        let raw = self.read_file(rel_path)?;
+        let start = usize::try_from(offset).map_err(|_| BaoFsError::SizeExceeded {
+            actual: offset,
+            max: raw.len() as u64,
+        })?;
+        let end = start.checked_add(len).ok_or(BaoFsError::SizeExceeded {
+            actual: u64::MAX,
+            max: raw.len() as u64,
+        })?;
+        let slice = raw.get(start..end).ok_or(BaoFsError::SizeExceeded {
+            actual: end as u64,
+            max: raw.len() as u64,
+        })?;
+        Ok(slice.to_vec())
+    }
+
     /// Return `true` iff `rel_path` currently exists as a committed file.
     fn exists(&self, rel_path: &str) -> bool;
 

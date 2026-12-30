@@ -6,6 +6,8 @@
 //!
 //! - [`merkle`]: 16 KiB `ca-bao.16k.v1` leaf/parent/root hashing, promote-unpaired binary
 //!   Merkle reduction, and `O(log N)` inclusion proofs.
+//! - [`bao_range`]: pure byte-range -> 16 KiB Bao chunk-index planner, Polars-free
+//!   [`ParquetFooterWindow`] geometry, and verified chunk-slice assembly.
 //! - [`bitset`]: bounded [`BaoChunkBitset`] for delta chunk sync with `O(1)` fail-closed
 //!   validation against hostile `chunk_count` values.
 //! - [`retention`]: orthogonal [`RetentionPolicy`] join-semilattice and legacy
@@ -19,6 +21,7 @@
 
 extern crate alloc;
 
+pub mod bao_range;
 pub mod bitset;
 pub mod bounded;
 pub mod envelope;
@@ -27,6 +30,13 @@ pub mod merkle;
 pub mod retention;
 pub mod uri;
 
+pub use bao_range::{
+    assemble_verified_range_from_leaf_hexes, assemble_verified_range_with_proofs, plan_chunk_range,
+    plan_chunk_ranges, verify_and_extract_parquet_footer_envelope, verify_chunk_against_leaf_hex,
+    BaoRangeMetrics, ByteRange, ChunkSpan, ParquetFooterWindow, DEFAULT_MAX_PARQUET_FOOTER_BYTES,
+    DEFAULT_MAX_RANGE_BYTES, MIN_PARQUET_FILE_BYTES, PARQUET_HEADER_LEN, PARQUET_MAGIC,
+    PARQUET_TRAILER_LEN,
+};
 pub use bitset::{BaoChunkBitset, MAX_BAO_BITSET_CHUNKS};
 pub use bounded::{BoundedBTreeMap, BoundedStr, BoundedVec, MAX_STREAMING_PREALLOC_CAP};
 pub use envelope::{

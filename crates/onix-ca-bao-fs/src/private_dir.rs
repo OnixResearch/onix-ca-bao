@@ -1,9 +1,10 @@
 //! Unix-hardened private `0700` directory, CSPRNG atomic staging, `0600` bounded reads,
 //! and exclusive advisory lockfile guards with `#![forbid(unsafe_code)]`.
 
-use std::fs::{File, TryLockError};
-use std::io::{Read, Write};
+use std::fs::{self, File, TryLockError};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use nix::errno::Errno;
@@ -200,6 +201,127 @@ impl PrivateCaDir {
             });
         }
         Ok(buf)
+    }
+
+    /// Return `true` iff `name` exists as a verified regular `0600` file owned by the current
+    /// effective UID inside this private directory (failing closed on symlinks or bad modes).
+    pub fn file_exists(&self, name: &str) -> Result<bool, BaoFsError> {
+        validate_plain_filename(name)?;
+        match openat(
+            &self.dir_fd,
+            name,
+            OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        ) {
+            Ok(fd) => {
+                let _ = verify_private_regular_file_fd(&fd)?;
+                Ok(true)
+            }
+            Err(Errno::ENOENT) => Ok(false),
+            Err(err) => Err(map_open_errno("file", err)),
+        }
+    }
+
+    /// Open `name` with `O_NOFOLLOW | O_NONBLOCK`, verify `0600` regular file ownership, and read
+    /// exactly `len` bytes starting at `offset` via `O(1)` seek + bounded read.
+    pub fn read_slice_bounded(
+        &self,
+        name: &str,
+        offset: u64,
+        len: usize,
+    ) -> Result<Vec<u8>, BaoFsError> {
+        validate_plain_filename(name)?;
+        let fd = openat(
+            &self.dir_fd,
+            name,
+            OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|err| map_open_errno("file", err))?;
+
+        let stat = verify_private_regular_file_fd(&fd)?;
+        let file_len = u64::try_from(stat.st_size).unwrap_or(0);
+        let len_u64 = u64::try_from(len).map_err(|_| BaoFsError::SizeExceeded {
+            actual: u64::MAX,
+            max: file_len,
+        })?;
+        let end = offset
+            .checked_add(len_u64)
+            .ok_or(BaoFsError::SizeExceeded {
+                actual: u64::MAX,
+                max: file_len,
+            })?;
+        if end > file_len {
+            return Err(BaoFsError::SizeExceeded {
+                actual: end,
+                max: file_len,
+            });
+        }
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+
+        let mut file = File::from(fd);
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|err| BaoFsError::Io(format!("failed seeking file slice: {err}")))?;
+        let mut buf = Vec::with_capacity(len.min(MAX_READ_PREALLOC_BYTES));
+        let n = file
+            .take(len_u64)
+            .read_to_end(&mut buf)
+            .map_err(|err| BaoFsError::Io(format!("bounded slice read failed: {err}")))?;
+        if n != len {
+            return Err(BaoFsError::Io(format!(
+                "truncated bounded slice read: expected {len} bytes, got {n}"
+            )));
+        }
+        Ok(buf)
+    }
+
+    /// List sorted UTF-8 entry names directly inside this verified `0700` directory, checking
+    /// `(st_dev, st_ino)` identity before and after directory enumeration to reject directory swap.
+    pub fn list_entries(&self) -> Result<Vec<String>, BaoFsError> {
+        let dir_stat = fstat(&self.dir_fd).map_err(|err| {
+            BaoFsError::Io(format!("failed to fstat directory descriptor: {err}"))
+        })?;
+        verify_private_dir_fd(&self.dir_fd)?;
+        let before_meta = fs::symlink_metadata(&self.root).map_err(|err| {
+            BaoFsError::Io(format!("failed to stat private directory path: {err}"))
+        })?;
+        if before_meta.file_type().is_symlink()
+            || before_meta.dev() != dir_stat.st_dev
+            || before_meta.ino() != dir_stat.st_ino
+        {
+            return Err(BaoFsError::UnsafePath(String::from(
+                "private directory identity changed before listing (TOCTOU refused)",
+            )));
+        }
+
+        let mut names = Vec::new();
+        let read_dir = fs::read_dir(&self.root)
+            .map_err(|err| BaoFsError::Io(format!("failed reading private directory: {err}")))?;
+        for entry_res in read_dir {
+            let entry = entry_res.map_err(|err| {
+                BaoFsError::Io(format!("failed reading private directory entry: {err}"))
+            })?;
+            if let Some(name) = entry.file_name().to_str() {
+                names.push(name.to_owned());
+            }
+        }
+
+        let after_meta = fs::symlink_metadata(&self.root).map_err(|err| {
+            BaoFsError::Io(format!("failed to re-stat private directory path: {err}"))
+        })?;
+        if after_meta.file_type().is_symlink()
+            || after_meta.dev() != dir_stat.st_dev
+            || after_meta.ino() != dir_stat.st_ino
+        {
+            return Err(BaoFsError::UnsafePath(String::from(
+                "private directory identity changed during listing (TOCTOU refused)",
+            )));
+        }
+
+        names.sort();
+        Ok(names)
     }
 
     /// Remove a regular file `name` from this directory and `fsync` the directory descriptor.

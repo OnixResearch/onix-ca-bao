@@ -1,0 +1,22 @@
+[package]
+name = "onix-ca-bao-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Pure no_std/alloc ca-bao.16k.v1 Merkle tree, inclusion proofs, bitsets, retention lattice, envelope KDF/AAD, and canonical ca:// URI parsing"
+
+[features]
+default = []
+csprng = ["dep:getrandom"]
+
+[dependencies]
+blake3.workspace = true
+getrandom = { workspace = true, optional = true }
+serde.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

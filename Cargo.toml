@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/onix-ca-bao-core",
+    "crates/onix-ca-bao-fs",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/OnixResearch/onix-ca-bao"
+publish = false
+
+[workspace.dependencies]
+blake3 = { version = "1", default-features = false, features = ["zeroize"] }
+getrandom = "0.4"
+onix-ca-bao-core = { version = "0.1.0", path = "crates/onix-ca-bao-core" }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+serde_json = "1"
+zeroize = { version = "1", default-features = false, features = ["derive"] }

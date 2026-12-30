@@ -1,0 +1,20 @@
+[package]
+name = "onix-ca-bao-fs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Host clock witness, OS CSPRNG salt generation, and private POSIX path hygiene primitives for ca-bao.16k.v1 stores"
+
+[features]
+default = []
+test-clock = []
+
+[dependencies]
+getrandom.workspace = true
+onix-ca-bao-core = { workspace = true, features = ["csprng"] }
+
+[dev-dependencies]
+serde_json.workspace = true

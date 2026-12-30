@@ -11,9 +11,10 @@ use crate::merkle::is_canonical_blake3_hex;
 /// Canonical URI scheme prefix for content-addressed `ca-bao.16k.v1` root pointers.
 pub const CA_URI_PREFIX: &str = "ca://";
 
-/// Return `true` iff `c` is a Unicode `White_Space`, control (`Cc`), or format (`Cf` —
-/// zero-width, bidi control/isolate, soft hyphen, BOM, tag) character that could be used to
-/// smuggle a `ca://` URI past naive `starts_with("ca://")` checks.
+/// Return `true` iff `c` is a Unicode `White_Space`, control (`Cc`), Combining Grapheme Joiner
+/// (`U+034F`, `Default_Ignorable`), or format (`Cf` — zero-width, bidi control/isolate, soft
+/// hyphen, BOM, tag) character that could be used to smuggle a `ca://` URI past naive
+/// `starts_with("ca://")` checks.
 #[must_use]
 pub fn is_leading_ca_uri_obfuscation(c: char) -> bool {
     c.is_whitespace() || c.is_control() || is_unicode_format_cf(c)
@@ -23,6 +24,7 @@ const fn is_unicode_format_cf(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}' // SOFT HYPHEN
+            | '\u{034F}' // COMBINING GRAPHEME JOINER (Default_Ignorable)
             | '\u{0600}'..='\u{0605}' // Arabic number signs
             | '\u{061C}' // ARABIC LETTER MARK
             | '\u{06DD}' // ARABIC END OF AYAH
@@ -85,4 +87,30 @@ pub fn parse_canonical_ca_uri(text: &str) -> Result<Option<&str>, BaoCoreError> 
     }
 
     Ok(Some(digest))
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::format;
+
+    use crate::merkle::EMPTY_BAO_ROOT_BLAKE3;
+
+    use super::*;
+
+    #[test]
+    fn combining_grapheme_joiner_u034f_prefix_is_rejected() {
+        assert!(is_leading_ca_uri_obfuscation('\u{034F}'));
+        let lower = format!("\u{034f}ca://{EMPTY_BAO_ROOT_BLAKE3}");
+        assert!(matches!(
+            parse_canonical_ca_uri(&lower),
+            Err(BaoCoreError::InvalidCaUri { .. })
+        ));
+        let upper = format!("\u{034f}CA://{EMPTY_BAO_ROOT_BLAKE3}");
+        assert!(matches!(
+            parse_canonical_ca_uri(&upper),
+            Err(BaoCoreError::InvalidCaUri { .. })
+        ));
+        // Ordinary prose with U+034F remains benign Ok(None).
+        assert_eq!(parse_canonical_ca_uri("\u{034f}hello"), Ok(None));
+    }
 }

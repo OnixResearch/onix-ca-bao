@@ -129,6 +129,13 @@ pub enum BaoCoreError {
         /// Static diagnostic reason.
         reason: &'static str,
     },
+    /// A bounded container (`BoundedStr`, `BoundedVec`, `BoundedBTreeMap`) exceeded its compile-time capacity.
+    BoundedCapacityExceeded {
+        /// Container kind (`"BoundedStr"`, `"BoundedVec"`, or `"BoundedBTreeMap"`).
+        kind: &'static str,
+        /// Maximum permitted length or byte size.
+        max: usize,
+    },
 }
 
 impl fmt::Display for BaoCoreError {
@@ -228,6 +235,9 @@ impl fmt::Display for BaoCoreError {
             }
             Self::InvalidCaUri { reason } => write!(f, "invalid ca:// URI: {reason}"),
             Self::LimitExceeded { reason } => write!(f, "limit exceeded: {reason}"),
+            Self::BoundedCapacityExceeded { kind, max } => {
+                write!(f, "{kind} exceeds maximum capacity of {max}")
+            }
         }
     }
 }

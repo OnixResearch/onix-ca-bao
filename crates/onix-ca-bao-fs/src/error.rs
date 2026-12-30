@@ -22,6 +22,24 @@ pub enum BaoFsError {
     UnsafePath(String),
     /// Required filesystem entry was not found.
     NotFound(String),
+    /// Atomic create-new operation encountered an already-existing entry (`EEXIST`).
+    AlreadyExists(String),
+    /// Directory or file permissions, ownership, or file type violated private store invariants.
+    PermissionDenied(String),
+    /// File size exceeded the caller's bounded read limit.
+    SizeExceeded {
+        /// Observed size in bytes.
+        actual: u64,
+        /// Maximum permitted bytes.
+        max: u64,
+    },
+    /// Deterministic fault injection halted execution at syscall `op_index`.
+    CrashInjected {
+        /// 1-based mutating syscall sequence number where the crash occurred.
+        op_index: usize,
+        /// Human-readable description of the interrupted syscall.
+        op_name: String,
+    },
     /// Underlying filesystem I/O failure.
     Io(String),
     /// Wrapped error from `onix-ca-bao-core`.
@@ -50,6 +68,16 @@ impl fmt::Display for BaoFsError {
             Self::CsprngUnavailable(reason) => write!(f, "OS CSPRNG unavailable: {reason}"),
             Self::UnsafePath(reason) => write!(f, "unsafe filesystem path: {reason}"),
             Self::NotFound(reason) => write!(f, "filesystem entry not found: {reason}"),
+            Self::AlreadyExists(reason) => write!(f, "filesystem entry already exists: {reason}"),
+            Self::PermissionDenied(reason) => {
+                write!(f, "filesystem permission invariant violated: {reason}")
+            }
+            Self::SizeExceeded { actual, max } => {
+                write!(f, "file size {actual} exceeds bounded limit of {max} bytes")
+            }
+            Self::CrashInjected { op_index, op_name } => {
+                write!(f, "deterministic crash injected at op #{op_index} ({op_name})")
+            }
             Self::Io(reason) => write!(f, "filesystem I/O failed: {reason}"),
             Self::Core(err) => fmt::Display::fmt(err, f),
         }

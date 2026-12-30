@@ -11,8 +11,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use onix_ca_bao_core::{
     build_length_prefixed_aad, derive_envelope_subkey, parse_canonical_ca_uri,
     validate_inclusion_proof_geometry, verify_inclusion_proof_bytes, BaoChunkBitset,
-    BaoInclusionProofCore, BaoProofSibling, EnvelopeSalt, RetentionPolicy, WireRetentionPolicy,
-    EMPTY_BAO_ROOT_BLAKE3, MAX_BAO_BITSET_CHUNKS, MAX_SANE_UNIX_EPOCH_SECS,
+    BaoInclusionProofCore, BaoProofSibling, BoundedBTreeMap, BoundedStr, BoundedVec, EnvelopeSalt,
+    RetentionPolicy, WireRetentionPolicy, EMPTY_BAO_ROOT_BLAKE3, MAX_BAO_BITSET_CHUNKS,
+    MAX_SANE_UNIX_EPOCH_SECS,
 };
 
 const HEAP_CAP_BYTES: usize = 32 * 1024 * 1024;
@@ -285,6 +286,7 @@ fn adversarial_fuzz_stays_well_under_32mib_with_zero_panics_or_ooms() {
         "\n",
         "\u{0000}",
         "\u{00AD}",
+        "\u{034F}",
         "\u{061C}",
         "\u{180E}",
         "\u{200B}",
@@ -316,9 +318,193 @@ fn adversarial_fuzz_stays_well_under_32mib_with_zero_panics_or_ooms() {
         mutations += 1;
     }
 
+    // 6. BoundedStr / BoundedVec / BoundedBTreeMap adversarial OOM & streaming rejection (400 rounds).
+    {
+        use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+        use std::fmt;
+
+        /// Adversarial deserializer that advertises a gigantic `size_hint` (e.g. `1 << 40`)
+        /// without holding any elements, proving `BoundedVec` and `BoundedBTreeMap` reject
+        /// before allocating.
+        struct HostileHintDeserializer {
+            hint: usize,
+            is_map: bool,
+        }
+
+        #[derive(Debug)]
+        struct DummyErr(String);
+        impl fmt::Display for DummyErr {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+        impl std::error::Error for DummyErr {}
+        impl de::Error for DummyErr {
+            fn custom<T: fmt::Display>(msg: T) -> Self {
+                Self(msg.to_string())
+            }
+        }
+
+        struct HostileSeq(usize);
+        impl<'de> SeqAccess<'de> for HostileSeq {
+            type Error = DummyErr;
+            fn next_element_seed<T: de::DeserializeSeed<'de>>(
+                &mut self,
+                _seed: T,
+            ) -> Result<Option<T::Value>, Self::Error> {
+                Ok(None)
+            }
+            fn size_hint(&self) -> Option<usize> {
+                Some(self.0)
+            }
+        }
+
+        struct HostileMap(usize);
+        impl<'de> MapAccess<'de> for HostileMap {
+            type Error = DummyErr;
+            fn next_key_seed<K: de::DeserializeSeed<'de>>(
+                &mut self,
+                _seed: K,
+            ) -> Result<Option<K::Value>, Self::Error> {
+                Ok(None)
+            }
+            fn next_value_seed<V: de::DeserializeSeed<'de>>(
+                &mut self,
+                _seed: V,
+            ) -> Result<V::Value, Self::Error> {
+                unreachable!("never reached when size_hint rejected")
+            }
+            fn size_hint(&self) -> Option<usize> {
+                Some(self.0)
+            }
+        }
+
+        impl<'de> Deserializer<'de> for HostileHintDeserializer {
+            type Error = DummyErr;
+
+            fn deserialize_any<V: Visitor<'de>>(
+                self,
+                _visitor: V,
+            ) -> Result<V::Value, Self::Error> {
+                Err(de::Error::custom("unsupported"))
+            }
+
+            fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+                assert!(!self.is_map);
+                visitor.visit_seq(HostileSeq(self.hint))
+            }
+
+            fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+                assert!(self.is_map);
+                visitor.visit_map(HostileMap(self.hint))
+            }
+
+            serde::forward_to_deserialize_any! {
+                bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+                bytes byte_buf option unit unit_struct newtype_struct tuple
+                tuple_struct struct enum identifier ignored_any
+            }
+        }
+
+        // Exact boundary size_hint == MAX_LEN MUST succeed (kills `>` -> `>=` mutants).
+        assert!(BoundedVec::<u64, 32>::deserialize(HostileHintDeserializer {
+            hint: 32,
+            is_map: false,
+        })
+        .expect("exact hint == MAX_LEN accepted for BoundedVec")
+        .is_empty());
+        assert!(
+            BoundedBTreeMap::<u64, u64, 32>::deserialize(HostileHintDeserializer {
+                hint: 32,
+                is_map: true,
+            })
+            .expect("exact hint == MAX_LEN accepted for BoundedBTreeMap")
+            .is_empty()
+        );
+
+        // Giant size_hint > MAX_LEN fails closed before allocating.
+        for huge_hint in [33usize, 1_000_000, usize::MAX / 2, usize::MAX] {
+            assert!(BoundedVec::<u64, 32>::deserialize(HostileHintDeserializer {
+                hint: huge_hint,
+                is_map: false,
+            })
+            .is_err());
+            assert!(
+                BoundedBTreeMap::<u64, u64, 32>::deserialize(HostileHintDeserializer {
+                    hint: huge_hint,
+                    is_map: true,
+                })
+                .is_err()
+            );
+        }
+
+        // Large MAX_LEN with large valid size_hint caps initial pre-allocation at 4096
+        // (900,000 * 1,024 bytes = ~900 MiB would OOM if uncapped; capped at 4096 * 1024 = 4 MiB).
+        #[derive(serde::Deserialize)]
+        #[allow(dead_code)]
+        struct OneKiBItem([u64; 32], [u64; 32], [u64; 32], [u64; 32]);
+
+        let capped = BoundedVec::<OneKiBItem, 1_000_000>::deserialize(HostileHintDeserializer {
+            hint: 900_000,
+            is_map: false,
+        })
+        .expect("empty seq with large valid hint stays capped under 32 MiB");
+        assert!(capped.is_empty());
+
+        // Pre-built large JSON string (> 1 MiB) rejected before BoundedStr allocates.
+        let huge_str_json = format!("\"{}\"", "a".repeat(256 * 1024));
+        for _ in 0..100usize {
+            assert!(serde_json::from_str::<BoundedStr<64>>(&huge_str_json).is_err());
+            mutations += 1;
+        }
+
+        // Pre-built oversized JSON array & map rejected incrementally without OOM.
+        let mut big_arr = String::from("[");
+        for i in 0..2048usize {
+            if i > 0 {
+                big_arr.push(',');
+            }
+            big_arr.push_str(&i.to_string());
+        }
+        big_arr.push(']');
+
+        let mut big_obj = String::from("{");
+        for i in 0..2048usize {
+            if i > 0 {
+                big_obj.push(',');
+            }
+            big_obj.push_str(&format!("\"k{i}\":{i}"));
+        }
+        big_obj.push('}');
+
+        let mut dup_obj = String::from("{");
+        for i in 0..2048usize {
+            if i > 0 {
+                dup_obj.push(',');
+            }
+            dup_obj.push_str("\"dup\":1");
+        }
+        dup_obj.push('}');
+
+        for i in 0..300usize {
+            match i % 3 {
+                0 => assert!(serde_json::from_str::<BoundedVec<u32, 32>>(&big_arr).is_err()),
+                1 => assert!(
+                    serde_json::from_str::<BoundedBTreeMap<BoundedStr<16>, u32, 32>>(&big_obj)
+                        .is_err()
+                ),
+                _ => assert!(
+                    serde_json::from_str::<BoundedBTreeMap<BoundedStr<16>, u32, 32>>(&dup_obj)
+                        .is_err()
+                ),
+            }
+            mutations += 1;
+        }
+    }
+
     assert!(
-        mutations >= 2_000,
-        "expected >= 2,000 mutations, ran {mutations}"
+        mutations >= 2_400,
+        "expected >= 2,400 mutations, ran {mutations}"
     );
     let ooms = ALLOC.oom_rejections.load(Ordering::Relaxed);
     let peak = ALLOC.peak_bytes.load(Ordering::Relaxed);

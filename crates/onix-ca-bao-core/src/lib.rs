@@ -13,11 +13,14 @@
 //! - [`envelope`]: sealed [`EnvelopeSalt`], [`ZeroizingSubkey`], keyed BLAKE3 length-prefixed
 //!   subkey derivation, length-prefixed AAD construction, and 96-bit / 192-bit chunk nonces.
 //! - [`uri`]: canonical `ca://<64-lowercase-hex>` URI parsing with Unicode whitespace,
-//!   control (`Cc`), and format (`Cf`) smuggling rejection.
+//!   control (`Cc`), `U+034F` Combining Grapheme Joiner, and format (`Cf`) smuggling rejection.
+//! - [`bounded`]: compile-time bounded [`BoundedStr`], [`BoundedVec`], and [`BoundedBTreeMap`]
+//!   containers with pre-allocation streaming `serde::Deserialize` OOM guards.
 
 extern crate alloc;
 
 pub mod bitset;
+pub mod bounded;
 pub mod envelope;
 pub mod error;
 pub mod merkle;
@@ -25,6 +28,7 @@ pub mod retention;
 pub mod uri;
 
 pub use bitset::{BaoChunkBitset, MAX_BAO_BITSET_CHUNKS};
+pub use bounded::{BoundedBTreeMap, BoundedStr, BoundedVec, MAX_STREAMING_PREALLOC_CAP};
 pub use envelope::{
     build_length_prefixed_aad, derive_192bit_xchacha_nonce, derive_envelope_subkey,
     monotonic_96bit_nonce, EnvelopeSalt, ZeroizingSubkey,

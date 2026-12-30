@@ -222,12 +222,12 @@ pub fn expected_chunk_len(total_bytes: u64, chunk_index: u64) -> Result<usize, B
 
 fn fold_level_once(nodes: &[[u8; 32]], tree_level: u8) -> Vec<[u8; 32]> {
     let mut next = Vec::with_capacity(nodes.len().div_ceil(2));
-    let mut iter = nodes.chunks_exact(2);
-    for (pair_idx, pair) in (&mut iter).enumerate() {
+    let (pairs, remainder) = nodes.as_chunks::<2>();
+    for (pair_idx, pair) in pairs.iter().enumerate() {
         let pair_index = u64::try_from(pair_idx).unwrap_or(u64::MAX);
         next.push(hash_bao_parent(tree_level, pair_index, &pair[0], &pair[1]));
     }
-    if let Some(unpaired) = iter.remainder().first() {
+    if let Some(unpaired) = remainder.first() {
         next.push(*unpaired);
     }
     next
@@ -374,7 +374,7 @@ pub const fn expected_sibling_count(chunk_index: u64, total_chunks: u64) -> usiz
     let mut pos = chunk_index;
     let mut count: usize = 0;
     while width > 1 {
-        let is_unpaired_tail = pos % 2 == 0 && pos + 1 == width;
+        let is_unpaired_tail = pos.is_multiple_of(2) && pos + 1 == width;
         if !is_unpaired_tail {
             count += 1;
         }
@@ -422,7 +422,7 @@ pub fn validate_inclusion_proof_geometry(
     let mut sib_idx: usize = 0;
 
     while width > 1 {
-        let is_unpaired_tail = pos % 2 == 0 && pos + 1 == width;
+        let is_unpaired_tail = pos.is_multiple_of(2) && pos + 1 == width;
         if !is_unpaired_tail {
             let Some(sibling) = siblings.get(sib_idx) else {
                 return Err(BaoCoreError::ProofSiblingCountMismatch {

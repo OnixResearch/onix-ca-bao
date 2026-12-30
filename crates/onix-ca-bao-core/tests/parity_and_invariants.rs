@@ -7,10 +7,10 @@ use onix_ca_bao_core::{
     hash_bao_leaf, hash_bao_parent, is_canonical_blake3_hex, is_leading_ca_uri_obfuscation,
     monotonic_96bit_nonce, parse_canonical_ca_uri, validate_inclusion_proof_geometry,
     verify_inclusion_proof_bytes, BaoChunkBitset, BaoCoreError, BaoInclusionProofCore,
-    BaoProofSibling, EnvelopeSalt, RetentionPolicy, WireRetentionPolicy, BAO_CHUNK_BYTES,
-    BAO_LEAF_DOMAIN, BAO_PARENT_DOMAIN, BAO_ROOT_DOMAIN, EMPTY_BAO_ROOT_BLAKE3,
-    EMPTY_CONTENT_BLAKE3, MAX_BAO_BITSET_CHUNKS, MAX_INCLUSION_PROOF_SIBLINGS,
-    MAX_SANE_UNIX_EPOCH_SECS,
+    BaoProofSibling, BoundedBTreeMap, BoundedStr, BoundedVec, EnvelopeSalt, RetentionPolicy,
+    WireRetentionPolicy, BAO_CHUNK_BYTES, BAO_LEAF_DOMAIN, BAO_PARENT_DOMAIN, BAO_ROOT_DOMAIN,
+    EMPTY_BAO_ROOT_BLAKE3, EMPTY_CONTENT_BLAKE3, MAX_BAO_BITSET_CHUNKS,
+    MAX_INCLUSION_PROOF_SIBLINGS, MAX_SANE_UNIX_EPOCH_SECS,
 };
 
 fn deterministic_payload(len: usize) -> Vec<u8> {
@@ -39,8 +39,8 @@ fn reference_ca_bao_root(data: &[u8]) -> String {
     let mut tree_level: u32 = 0;
     while level.len() > 1 {
         let mut next = Vec::new();
-        let mut chunks = level.chunks_exact(2);
-        for (pair_index, pair) in (0_u64..).zip(&mut chunks) {
+        let (pairs, remainder) = level.as_chunks::<2>();
+        for (pair_index, pair) in (0_u64..).zip(pairs) {
             let mut h = blake3::Hasher::new();
             h.update(b"ca-bao.16k.parent.v1\0");
             h.update(&tree_level.to_le_bytes());
@@ -49,7 +49,7 @@ fn reference_ca_bao_root(data: &[u8]) -> String {
             h.update(&pair[1]);
             next.push(*h.finalize().as_bytes());
         }
-        if let Some(unpaired) = chunks.remainder().first() {
+        if let Some(unpaired) = remainder.first() {
             next.push(*unpaired);
         }
         level = next;
@@ -453,6 +453,42 @@ fn retention_policy_exhaustive_lattice_monotonicity_and_wire_migration() {
         }
     }
 
+    // Concrete directional boundary checks (kills `>` -> `<` / `>=` / `==` mutants).
+    let timed_200 = RetentionPolicy::timed_hold(200).expect("timed hold 200");
+    assert!(timed_200.has_active_hold_at(199));
+    assert!(!timed_200.can_unpin_at(199));
+    assert!(timed_200.survives_gc_at(199));
+    assert_eq!(timed_200.expire_hold_at(199), Some(timed_200));
+
+    assert!(!timed_200.has_active_hold_at(200));
+    assert!(timed_200.can_unpin_at(200));
+    assert!(!timed_200.survives_gc_at(200));
+    assert_eq!(timed_200.expire_hold_at(200), None);
+
+    assert!(!timed_200.has_active_hold_at(201));
+    assert!(timed_200.can_unpin_at(201));
+    assert!(!timed_200.survives_gc_at(201));
+    assert_eq!(timed_200.expire_hold_at(201), None);
+
+    let timed_100 = RetentionPolicy::timed_hold(100).expect("timed hold 100");
+    assert_eq!(timed_100.merge_monotonic(timed_200), timed_200);
+    assert_eq!(timed_200.merge_monotonic(timed_100), timed_200);
+
+    let indef = RetentionPolicy::indefinite_only();
+    assert!(!indef.has_active_hold_at(0));
+    assert!(indef.can_unpin_at(0));
+    assert!(indef.survives_gc_at(MAX_SANE_UNIX_EPOCH_SECS));
+    assert_eq!(indef.expire_hold_at(MAX_SANE_UNIX_EPOCH_SECS), Some(indef));
+
+    let both = indef.merge_monotonic(timed_200);
+    assert!(both.has_active_hold_at(199));
+    assert!(!both.can_unpin_at(199));
+    assert_eq!(both.expire_hold_at(199), Some(both));
+    assert!(!both.has_active_hold_at(200));
+    assert!(both.can_unpin_at(200));
+    assert!(both.survives_gc_at(200));
+    assert_eq!(both.expire_hold_at(200), Some(indef));
+
     // WireRetentionPolicy legacy migration & fail-closed vacuous rejection.
     let legacy_indef: WireRetentionPolicy = serde_json::from_str("{}").expect("legacy indef");
     assert_eq!(
@@ -593,6 +629,7 @@ fn ca_uri_obfuscation_and_canonical_parsing_matrix() {
         '\u{007F}',
         '\u{0085}',
         '\u{00AD}',
+        '\u{034F}',
         '\u{061C}',
         '\u{180E}',
         '\u{200B}',
@@ -667,5 +704,202 @@ fn ca_uri_obfuscation_and_canonical_parsing_matrix() {
     assert!(
         serde_json::from_str::<BaoInclusionProofCore>(&json.replace('}', r#","unknown":1}"#))
             .is_err()
+    );
+}
+
+#[test]
+fn bounded_containers_enforce_limits_and_streaming_deserialization() {
+    use std::borrow::Borrow;
+    use std::collections::BTreeMap;
+
+    // BoundedStr boundary checks and conversions.
+    assert_eq!(BoundedStr::<4>::max_bytes(), 4);
+    let empty_s = BoundedStr::<4>::default();
+    assert!(empty_s.is_empty());
+    assert_eq!(empty_s.len(), 0);
+    assert_eq!(empty_s.as_str(), "");
+    assert_eq!(&*empty_s, "");
+    assert_eq!(empty_s.as_ref(), "");
+    assert_eq!(<BoundedStr<4> as Borrow<str>>::borrow(&empty_s), "");
+    assert_eq!(format!("{empty_s}"), "");
+
+    let ok_s = BoundedStr::<4>::new(String::from("abcd")).expect("exact max");
+    assert_eq!(ok_s.as_str(), "abcd");
+    assert_eq!(&*ok_s, "abcd");
+    assert_eq!(ok_s.as_ref(), "abcd");
+    assert_eq!(<BoundedStr<4> as Borrow<str>>::borrow(&ok_s), "abcd");
+    assert_eq!(format!("{ok_s}"), "abcd");
+    assert_eq!(ok_s.len(), 4);
+    assert!(!ok_s.is_empty());
+    assert_eq!(ok_s.clone().into_inner(), "abcd");
+    assert_eq!(
+        BoundedStr::<4>::try_from("abcd").expect("try_from &str"),
+        ok_s
+    );
+    assert_eq!(
+        BoundedStr::<4>::try_from(String::from("abcd")).expect("try_from String"),
+        ok_s
+    );
+    assert_eq!(
+        BoundedStr::<4>::new(String::from("abcde")),
+        Err(BaoCoreError::BoundedCapacityExceeded {
+            kind: "BoundedStr",
+            max: 4,
+        })
+    );
+    assert_eq!(
+        BoundedStr::<4>::try_from_str("abcde"),
+        Err(BaoCoreError::BoundedCapacityExceeded {
+            kind: "BoundedStr",
+            max: 4,
+        })
+    );
+    let ok_json = serde_json::to_string(&ok_s).expect("serialize BoundedStr");
+    assert_eq!(ok_json, "\"abcd\"");
+    let decoded_s: BoundedStr<4> = serde_json::from_str(&ok_json).expect("deser BoundedStr");
+    assert_eq!(decoded_s, ok_s);
+    assert!(serde_json::from_str::<BoundedStr<4>>("\"abcde\"").is_err());
+    // Escaped string triggers visit_string / scratch path in serde_json.
+    let escaped: BoundedStr<4> = serde_json::from_str(r#""a\nb\t""#).expect("escaped 4 bytes");
+    assert_eq!(escaped.as_str(), "a\nb\t");
+    assert!(serde_json::from_str::<BoundedStr<4>>(r#""a\nb\tc""#).is_err());
+    // Owned Value deserializer exercises visit_string directly.
+    let val_ok = serde_json::Value::String(String::from("abcd"));
+    let val_bad = serde_json::Value::String(String::from("abcde"));
+    assert_eq!(
+        serde_json::from_value::<BoundedStr<4>>(val_ok).expect("owned string ok"),
+        ok_s
+    );
+    assert!(serde_json::from_value::<BoundedStr<4>>(val_bad).is_err());
+    // Zero-capacity BoundedStr only accepts empty string.
+    assert_eq!(
+        serde_json::from_str::<BoundedStr<0>>("\"\"").expect("empty 0-bound"),
+        BoundedStr::<0>::default()
+    );
+    assert!(serde_json::from_str::<BoundedStr<0>>("\"a\"").is_err());
+
+    // BoundedVec boundary checks and streaming deserialization.
+    assert_eq!(BoundedVec::<u32, 3>::max_len(), 3);
+    let mut bv = BoundedVec::<u32, 3>::default();
+    assert!(bv.is_empty());
+    assert_eq!(bv.len(), 0);
+    bv.try_push(10).expect("push 1");
+    bv.try_push(20).expect("push 2");
+    bv.try_push(30).expect("push 3");
+    assert_eq!(
+        bv.try_push(40),
+        Err(BaoCoreError::BoundedCapacityExceeded {
+            kind: "BoundedVec",
+            max: 3,
+        })
+    );
+    assert_eq!(bv.as_slice(), &[10, 20, 30]);
+    assert_eq!(&*bv, &[10, 20, 30]);
+    assert_eq!(bv.as_ref(), &[10, 20, 30]);
+    assert_eq!(bv.len(), 3);
+    assert!(!bv.is_empty());
+    assert_eq!(
+        BoundedVec::<u32, 3>::try_from(vec![10, 20, 30]).expect("try_from vec"),
+        bv
+    );
+    assert_eq!(
+        BoundedVec::<u32, 3>::new(vec![1, 2, 3, 4]),
+        Err(BaoCoreError::BoundedCapacityExceeded {
+            kind: "BoundedVec",
+            max: 3,
+        })
+    );
+    let bv_json = serde_json::to_string(&bv).expect("serialize BoundedVec");
+    assert_eq!(bv_json, "[10,20,30]");
+    let bv_dec: BoundedVec<u32, 3> = serde_json::from_str(&bv_json).expect("deser BoundedVec");
+    assert_eq!(bv_dec, bv);
+    assert_eq!(bv_dec.clone().into_inner(), vec![10, 20, 30]);
+    assert_eq!(bv_dec.into_iter().collect::<Vec<_>>(), vec![10, 20, 30]);
+    assert!(serde_json::from_str::<BoundedVec<u32, 3>>("[1,2,3,4]").is_err());
+    assert_eq!(
+        serde_json::from_str::<BoundedVec<u32, 0>>("[]")
+            .expect("empty 0-bound vec")
+            .len(),
+        0
+    );
+    assert!(serde_json::from_str::<BoundedVec<u32, 0>>("[1]").is_err());
+
+    // BoundedBTreeMap boundary checks and streaming deserialization.
+    assert_eq!(BoundedBTreeMap::<String, u32, 2>::max_len(), 2);
+    let mut bm = BoundedBTreeMap::<String, u32, 2>::default();
+    assert!(bm.is_empty());
+    assert_eq!(bm.len(), 0);
+    assert_eq!(bm.try_insert(String::from("a"), 1).expect("ins a"), None);
+    assert_eq!(bm.try_insert(String::from("b"), 2).expect("ins b"), None);
+    // Overwriting an existing key at capacity is permitted.
+    assert_eq!(
+        bm.try_insert(String::from("a"), 11).expect("update a"),
+        Some(1)
+    );
+    assert_eq!(
+        bm.try_insert(String::from("c"), 3),
+        Err(BaoCoreError::BoundedCapacityExceeded {
+            kind: "BoundedBTreeMap",
+            max: 2,
+        })
+    );
+    assert_eq!(bm.len(), 2);
+    assert!(!bm.is_empty());
+    assert_eq!(bm.as_map().get("a"), Some(&11));
+    assert_eq!(bm.get("b"), Some(&2));
+    assert_eq!(bm.as_ref().len(), 2);
+    let mut raw_too_big = BTreeMap::new();
+    raw_too_big.insert(String::from("a"), 1u32);
+    raw_too_big.insert(String::from("b"), 2);
+    raw_too_big.insert(String::from("c"), 3);
+    assert_eq!(
+        BoundedBTreeMap::<String, u32, 2>::try_from(raw_too_big),
+        Err(BaoCoreError::BoundedCapacityExceeded {
+            kind: "BoundedBTreeMap",
+            max: 2,
+        })
+    );
+    let bm_json = serde_json::to_string(&bm).expect("serialize BoundedBTreeMap");
+    let bm_dec: BoundedBTreeMap<String, u32, 2> =
+        serde_json::from_str(&bm_json).expect("deser BoundedBTreeMap");
+    assert_eq!(bm_dec, bm);
+    assert_eq!(bm_dec.clone().into_inner().len(), 2);
+    assert_eq!(bm_dec.into_iter().count(), 2);
+    assert!(
+        serde_json::from_str::<BoundedBTreeMap<String, u32, 2>>(r#"{"a":1,"b":2,"c":3}"#).is_err()
+    );
+    // Duplicate-key wire flood exceeding MAX_LEN is rejected.
+    assert!(
+        serde_json::from_str::<BoundedBTreeMap<String, u32, 2>>(r#"{"a":1,"a":2,"a":3}"#).is_err()
+    );
+    assert_eq!(
+        serde_json::from_str::<BoundedBTreeMap<String, u32, 0>>("{}")
+            .expect("empty 0-bound map")
+            .len(),
+        0
+    );
+    assert!(serde_json::from_str::<BoundedBTreeMap<String, u32, 0>>(r#"{"a":1}"#).is_err());
+
+    // Wrong JSON types surface each visitor's expecting() message.
+    let err_str = serde_json::from_str::<BoundedStr<4>>("123")
+        .expect_err("non-string must fail")
+        .to_string();
+    assert!(
+        err_str.contains("at most 4 bytes"),
+        "unexpected error: {err_str}"
+    );
+    let err_vec = serde_json::from_str::<BoundedVec<u32, 3>>("123")
+        .expect_err("non-seq must fail")
+        .to_string();
+    assert!(
+        err_vec.contains("at most 3 elements"),
+        "unexpected error: {err_vec}"
+    );
+    let err_map = serde_json::from_str::<BoundedBTreeMap<String, u32, 2>>("123")
+        .expect_err("non-map must fail")
+        .to_string();
+    assert!(
+        err_map.contains("at most 2 entries"),
+        "unexpected error: {err_map}"
     );
 }

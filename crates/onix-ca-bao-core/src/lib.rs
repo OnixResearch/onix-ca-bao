@@ -16,11 +16,16 @@
 //!   subkey derivation, length-prefixed AAD construction, and 96-bit / 192-bit chunk nonces.
 //! - [`uri`]: canonical `ca://<64-lowercase-hex>` URI parsing with Unicode whitespace,
 //!   control (`Cc`), `U+034F` Combining Grapheme Joiner, and format (`Cf`) smuggling rejection.
+//! - [`aspen_fabric`]: pure `#![no_std]` Aspen + Iroh security kernel (validated
+//!   [`Blake3Hex`], [`IrohEndpointIdHex`] peer pinning, chunked [`IrohBlobManifest`] +
+//!   [`VerifiedBlobManifest`], authenticated [`PiiPurgeReceipt`], single-tag Macaroon
+//!   [`AspenCapabilityChain`], and content-addressed [`ProllyWorldCommit`] O(Delta) diff).
 //! - [`bounded`]: compile-time bounded [`BoundedStr`], [`BoundedVec`], and [`BoundedBTreeMap`]
 //!   containers with pre-allocation streaming `serde::Deserialize` OOM guards.
 
 extern crate alloc;
 
+pub mod aspen_fabric;
 pub mod bao_range;
 pub mod bitset;
 pub mod bounded;
@@ -30,6 +35,20 @@ pub mod merkle;
 pub mod retention;
 pub mod uri;
 
+pub use aspen_fabric::{
+    decode_capability_header, diff_world_commits, encode_capability_header, try_diff_world_commits,
+    AspenActionScope, AspenAttenuationSpec, AspenCapabilityChain, AspenCapabilityGrant,
+    AspenCapabilityWitness, AspenFabricError, AspenRootGrantSpec, Blake3Hex,
+    CapabilityVerifyOptions, IrohBlobChunk, IrohBlobManifest, IrohEndpointIdHex, IrohPeerPinPolicy,
+    IrohPeerPinWitness, PiiPurgeEntry, PiiPurgeReceipt, ProllyBucket, ProllyWorldCommit,
+    ProllyWorldDiff, ReplaceAllRequirement, RetentionPurgeWitness, VerifiedBlobManifest,
+    ASPEN_CAPABILITY_HEADER, ASPEN_CAPABILITY_SCHEMA_V1, ASPEN_IROH_BLOB_SCHEMA_V1,
+    ASPEN_PROLLY_WORLD_SCHEMA_V1, ASPEN_RETENTION_PURGE_SCHEMA_V1, DEFAULT_IROH_BLOB_CHUNK_SIZE,
+    MAX_CAPABILITY_CHAIN_DEPTH, MAX_CAPABILITY_HEADER_DECODED_BYTES,
+    MAX_CAPABILITY_HEADER_ENCODED_BYTES, MAX_IDENTIFIER_LEN, MAX_IROH_BLOB_CHUNKS,
+    MAX_IROH_SINGLE_BLOB_BYTES, MAX_PROLLY_BUCKETS, MIN_IROH_NON_FINAL_CHUNK_BYTES,
+    PROLLY_MAX_BUCKET_ENTRIES,
+};
 pub use bao_range::{
     assemble_verified_range_from_leaf_hexes, assemble_verified_range_with_proofs, plan_chunk_range,
     plan_chunk_ranges, verify_and_extract_parquet_footer_envelope, verify_chunk_against_leaf_hex,

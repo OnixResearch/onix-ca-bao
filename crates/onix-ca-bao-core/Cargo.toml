@@ -16,7 +16,5 @@ csprng = ["dep:getrandom"]
 blake3.workspace = true
 getrandom = { workspace = true, optional = true }
 serde.workspace = true
-zeroize.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
+zeroize.workspace = true

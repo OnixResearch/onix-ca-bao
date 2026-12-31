@@ -16,6 +16,8 @@
 //! - [`chunk_pool`]: deduplicated 16 KiB `ca-bao.16k.v1` chunk pool ([`BaoChunkPool`],
 //!   [`ChunkPoolEngine`]), sealed packfiles, Ciphertext-Bao envelope persistence, and monotonic
 //!   compliance-retention GC.
+//! - [`handoff`]: zero-copy `ca_bao` content-addressed handoff staging/resolution built on
+//!   [`PrivateCaDir`] plus zero-`unsafe` Linux `memfd_sealed` immutable descriptor primitives.
 //! - [`sandboxed_parquet`]: bounded length-prefixed Parquet sandbox IPC framing and hardened
 //!   OS-isolated subprocess runner (`RLIMIT_AS`, `RLIMIT_CPU`, `RLIMIT_NOFILE`, `env_clear`,
 //!   wall-clock timeout + forced reap).
@@ -25,6 +27,7 @@ pub mod clock;
 pub mod crash_vfs;
 pub mod csprng;
 pub mod error;
+pub mod handoff;
 pub mod path;
 #[cfg(unix)]
 pub mod private_dir;
@@ -48,6 +51,17 @@ pub use crash_vfs::{
 };
 pub use csprng::generate_envelope_salt;
 pub use error::BaoFsError;
+pub use handoff::{
+    create_sealed_memfd_named, create_sealed_memfd_with_bytes, encode_ca_bao_manifest_json,
+    encode_ca_bao_manifest_json_with_schema, is_memfd_sealed_supported,
+    read_verified_sealed_memfd_path, resolve_ca_bao_payload_bytes,
+    resolve_ca_bao_payload_bytes_with_schema, stage_ca_bao_payload,
+    stage_ca_bao_payload_with_schema, validate_memfd_sealed_path_syntax,
+    verify_ca_bao_manifest_and_bytes, verify_ca_bao_manifest_and_bytes_with_schema,
+    verify_sealed_memfd_fd, CaBaoBlobRef, CaBaoHandoffManifest, MemfdProcPath, SealedMemfd,
+    CA_BAO_BLOBS_SUBDIR, CA_BAO_HANDOFF_MANIFEST_SCHEMA_V1, CA_BAO_MANIFESTS_SUBDIR,
+    CA_BAO_MANIFEST_MAX_BYTES, CA_BAO_MANIFEST_MAX_BYTES_USIZE,
+};
 pub use onix_ca_bao_core;
 pub use path::{check_ancestors_no_symlinks, is_clean_absolute_path, validate_plain_filename};
 #[cfg(unix)]

@@ -16,7 +16,7 @@ test-clock = []
 getrandom.workspace = true
 onix-ca-bao-core = { workspace = true, features = ["csprng"] }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["std"] }
 
 [target.'cfg(unix)'.dependencies]
 nix.workspace = true
